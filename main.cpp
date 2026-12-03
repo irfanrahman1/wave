@@ -40,7 +40,8 @@ int height = 540;
 bool mouse_down = false;
 
 Eigen::Affine3f view =
-  Eigen::Affine3f::Identity() * Eigen::Translation3f(0, 0, -4);
+  // camera 5 units back and a bit low, so the feet stay in frame
+  Eigen::Affine3f::Identity() * Eigen::Translation3f(0, 0.2f, -5);
 Eigen::Matrix4f proj = Eigen::Matrix4f::Identity();
 
 // GPU copy of one mesh

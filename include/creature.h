@@ -19,7 +19,10 @@ using Parts = std::vector<Part, Eigen::aligned_allocator<Part> >;
 enum CreatureBone
 {
   BODY = 0,       // root, at the body's center
-  RIGHT_ARM = 1,  // child of BODY, starts at the right shoulder
+  RIGHT_ARM = 1,  // child of BODY, starts at the right shoulder (+x)
+  LEFT_ARM = 2,   // child of BODY, starts at the left shoulder (-x)
+  RIGHT_LEG = 3,  // child of BODY, starts at the right hip, points down
+  LEFT_LEG = 4,   // child of BODY, starts at the left hip, points down
   NUM_BONES
 };
 
