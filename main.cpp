@@ -1,12 +1,15 @@
 // Wave: a toon-shaded creature built from spheres.
 //
-// Step 5: a body and four limbs, each a stretched A6 sphere, posed over time
-// with A7 forward kinematics and toon-shaded. The right arm waves.
+// A body, four limbs and a face, each a stretched A6 sphere, posed over time
+// with A7 forward kinematics and Catmull-Rom keyframes, and toon-shaded (A5).
 //
 // Usage:
 //   ./wave                    play the animation live (drag to orbit, scroll to zoom)
 //   ./wave --snapshot out.ppm render one frame, save it with A1 write_ppm, quit
 //   ./wave --time 0.5 ...     pose the creature at t = 0.5 seconds (with --snapshot)
+//   ./wave --video out.mp4    render the whole animation in one run and pipe the
+//                             frames straight into ffmpeg (needs ffmpeg installed)
+//   ./wave --video out.mp4 --fps 30   frames per second (default 30)
 //
 // Shaders hot-reload when you save them, like in the shader-pipeline assignment.
 
@@ -25,6 +28,7 @@
 #include <Eigen/Geometry>
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -123,6 +127,8 @@ int main(int argc, char * argv[])
 {
   std::string snapshot_path;
   double fixed_time = -1.0;  // < 0 means "use the clock"
+  std::string video_path;
+  int fps = 30;
   for(int i = 1; i < argc; i++)
   {
     if(std::string(argv[i]) == "--snapshot" && i + 1 < argc)
@@ -131,6 +137,12 @@ int main(int argc, char * argv[])
     }else if(std::string(argv[i]) == "--time" && i + 1 < argc)
     {
       fixed_time = std::atof(argv[++i]);
+    }else if(std::string(argv[i]) == "--video" && i + 1 < argc)
+    {
+      video_path = argv[++i];
+    }else if(std::string(argv[i]) == "--fps" && i + 1 < argc)
+    {
+      fps = std::max(1, std::atoi(argv[++i]));
     }
   }
 
@@ -208,6 +220,20 @@ int main(int argc, char * argv[])
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_CULL_FACE);
 
+  // ---- Video mode: one run, every frame piped into ffmpeg ----
+  // No image files: each frame's pixels go straight from the GPU to ffmpeg,
+  // which flips them right side up, scales to 960x540 and encodes the mp4.
+  const int WARMUP = 5;  // frames drawn first so macOS has shown the window
+  const int video_frames = (int)std::lround(ANIMATION_LENGTH * fps);
+  FILE * ffmpeg = nullptr;
+  std::vector<unsigned char> pixels;
+  if(!video_path.empty())
+  {
+    glfwSwapInterval(0);  // don't wait for the screen refresh between frames
+    std::cout << "rendering " << video_frames << " frames (" << ANIMATION_LENGTH
+      << " s at " << fps << " fps) to " << video_path << std::endl;
+  }
+
   int frames_drawn = 0;
   while(!glfwWindowShouldClose(window))
   {
@@ -242,7 +268,10 @@ int main(int argc, char * argv[])
     glUniformMatrix4fv(glGetUniformLocation(prog_id, "view"), 1, GL_FALSE, view.matrix().data());
 
     // Pose the skeleton for this moment: xzx Euler angles (degrees) per bone
-    const double t = fixed_time >= 0 ? fixed_time : glfwGetTime();
+    const int video_frame = frames_drawn - WARMUP;  // < 0 while warming up
+    const double t =
+      !video_path.empty() ? std::max(video_frame, 0) / double(fps) :
+      fixed_time >= 0 ? fixed_time : glfwGetTime();
     const CreaturePose pose = creature_pose(t);
     for(int b = 0; b < NUM_BONES; b++) skeleton[b].xzx = pose.xzx[b];
 
@@ -256,8 +285,44 @@ int main(int argc, char * argv[])
     }
     glBindVertexArray(0);
 
+    // Video mode: read this frame back and hand it to ffmpeg
+    if(!video_path.empty() && video_frame >= 0)
+    {
+      if(!ffmpeg)
+      {
+        const std::string cmd =
+          "ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgb24 -s " +
+          std::to_string(fb_w) + "x" + std::to_string(fb_h) +
+          " -framerate " + std::to_string(fps) + " -i - " +
+          "-vf vflip,scale=960:540:flags=lanczos -pix_fmt yuv420p -crf 18 '" +
+          video_path + "'";
+        ffmpeg = popen(cmd.c_str(), "w");
+        if(!ffmpeg)
+        {
+          std::cerr << "could not start ffmpeg (brew install ffmpeg)" << std::endl;
+          break;
+        }
+        pixels.resize(3 * fb_w * fb_h);
+      }
+      glPixelStorei(GL_PACK_ALIGNMENT, 1);
+      glReadPixels(0, 0, fb_w, fb_h, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+      fwrite(pixels.data(), 1, pixels.size(), ffmpeg);
+      if((video_frame + 1) % fps == 0 || video_frame + 1 == video_frames)
+      {
+        std::cout << "\r" << (video_frame + 1) << " / " << video_frames << " frames" << std::flush;
+      }
+      if(video_frame + 1 == video_frames)
+      {
+        const int status = pclose(ffmpeg);
+        ffmpeg = nullptr;
+        std::cout << std::endl << (status == 0 ? "saved " : "ffmpeg failed: ") << video_path << std::endl;
+        break;
+      }
+    }
+    frames_drawn++;
+
     // A few warm-up frames so macOS has actually shown the window
-    if(!snapshot_path.empty() && ++frames_drawn == 5)
+    if(!snapshot_path.empty() && frames_drawn == WARMUP)
     {
       glFinish();
       if(save_frame(snapshot_path, fb_w, fb_h))
@@ -271,6 +336,7 @@ int main(int argc, char * argv[])
     glfwPollEvents();
   }
 
+  if(ffmpeg) pclose(ffmpeg);  // window closed early: finish what we have
   glfwDestroyWindow(window);
   glfwTerminate();
   return EXIT_SUCCESS;
