@@ -92,6 +92,26 @@ namespace
     }
     return out;
   }
+
+  // A blushing cheek on the `side` of the body, in body coordinates.
+  // `amount` in (0,1] scales it from nothing to full size.
+  Part cheek_part(double side, double amount)
+  {
+    const double x = side * 0.52, y = 0.02;
+    const Eigen::Vector3d n(x, y, std::sqrt(1.0 - x * x - y * y));
+    Eigen::Matrix3d R;
+    R.col(2) = n;
+    R.col(0) = Eigen::Vector3d::UnitY().cross(n).normalized();
+    R.col(1) = n.cross(R.col(0));
+    Eigen::Affine3d frame = Eigen::Affine3d::Identity();
+    frame.linear() = R;
+    frame.translation() = 0.985 * n;
+    Part p;
+    p.model = (frame * Eigen::Scaling(0.14 * amount, 0.08 * amount, 0.03))
+      .matrix().cast<float>();
+    p.color = Eigen::Vector3f(0.98f, 0.42f, 0.48f);
+    return p;
+  }
 }
 
 Skeleton make_creature_skeleton()
@@ -155,6 +175,16 @@ Parts creature_parts(const Skeleton & skeleton, const CreaturePose & pose)
       .matrix().cast<float>();
     p.color = ORANGE;
     parts.push_back(p);
+  }
+  // Cheeks: pink ovals below and outside the eyes that grow in with blush
+  if(pose.blush > 0.02)
+  {
+    for(const double side : {+1.0, -1.0})
+    {
+      Part p = cheek_part(side, std::min(pose.blush, 1.0));
+      p.model = T[BODY].matrix().cast<float>() * p.model;
+      parts.push_back(p);
+    }
   }
   // Eyes: dark ovals on the front of the body, each with a white glint
   for(const double side : {+1.0, -1.0})

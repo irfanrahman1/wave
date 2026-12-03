@@ -47,6 +47,8 @@ struct CreaturePose
   // (1 = normal, <1 = squashed flat, >1 = stretched tall), about the feet
   Eigen::Vector3d body_offset = Eigen::Vector3d::Zero();
   double squash = 1.0;
+  // 0 = no blush, 1 = full pink cheeks
+  double blush = 0.0;
 };
 
 // The creature's pose at time t (seconds), defined by the keyframes in
