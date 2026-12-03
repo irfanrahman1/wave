@@ -1,10 +1,12 @@
 // Wave: a toon-shaded creature built from spheres.
 //
-// Step 1: draw one A6 sphere with per-vertex normals through the A5 pipeline.
+// Step 3: a body and one arm, each a stretched A6 sphere, posed with A7
+// forward kinematics and toon-shaded.
 //
 // Usage:
 //   ./wave                    open a window (drag to orbit, scroll to zoom)
 //   ./wave --snapshot out.ppm render one frame, save it with A1 write_ppm, quit
+//   ./wave --arm-angle 40     raise the right arm by 40 degrees (default 40)
 //
 // Shaders hot-reload when you save them, like in the shader-pipeline assignment.
 
@@ -12,6 +14,7 @@
 #include <GLFW/glfw3.h>
 
 #include "create_shader_program_from_files.h"
+#include "creature.h"
 #include "last_modification_time.h"
 #include "print_opengl_info.h"
 #include "report_gl_error.h"
@@ -117,13 +120,23 @@ bool save_frame(const std::string & path, int fb_w, int fb_h)
 int main(int argc, char * argv[])
 {
   std::string snapshot_path;
+  double arm_angle = 40.0;
   for(int i = 1; i < argc; i++)
   {
     if(std::string(argv[i]) == "--snapshot" && i + 1 < argc)
     {
       snapshot_path = argv[++i];
+    }else if(std::string(argv[i]) == "--arm-angle" && i + 1 < argc)
+    {
+      arm_angle = std::atof(argv[++i]);
     }
   }
+
+  // ---- Skeleton (A7): rest pose, then one fixed joint rotation ----
+  // xzx are A7's Euler angles in degrees. The middle one rotates about the
+  // bone's z axis, which swings the arm up (+) or down (-) in the body's plane.
+  Skeleton skeleton = make_creature_skeleton();
+  skeleton[RIGHT_ARM].xzx = Eigen::Vector3d(0, arm_angle, 0);
 
   if(!glfwInit())
   {
@@ -154,7 +167,7 @@ int main(int argc, char * argv[])
   // ---- Mesh: one A6 sphere with A6 per-vertex normals ----
   Eigen::MatrixXd V, N;
   Eigen::MatrixXi F;
-  sphere_mesh(48, 24, V, F, N);
+  sphere_mesh(96, 48, V, F, N);
   std::cout << "sphere: " << V.rows() << " vertices, " << F.rows() << " triangles" << std::endl;
   const GpuMesh sphere_gpu = upload_mesh(V, F, N);
   igl::opengl::report_gl_error("upload_mesh");
@@ -229,12 +242,14 @@ int main(int argc, char * argv[])
     glUniformMatrix4fv(glGetUniformLocation(prog_id, "proj"), 1, GL_FALSE, proj.data());
     glUniformMatrix4fv(glGetUniformLocation(prog_id, "view"), 1, GL_FALSE, view.matrix().data());
 
-    // One body: identity model matrix, a warm orange color
-    const Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
-    glUniformMatrix4fv(glGetUniformLocation(prog_id, "model"), 1, GL_FALSE, model.data());
-    glUniform3f(glGetUniformLocation(prog_id, "base_color"), 0.95f, 0.55f, 0.25f);
+    // Every part is the same sphere mesh with its own model matrix and color
     glBindVertexArray(sphere_gpu.vao);
-    glDrawElements(GL_TRIANGLES, sphere_gpu.num_indices, GL_UNSIGNED_INT, 0);
+    for(const Part & part : creature_parts(skeleton))
+    {
+      glUniformMatrix4fv(glGetUniformLocation(prog_id, "model"), 1, GL_FALSE, part.model.data());
+      glUniform3fv(glGetUniformLocation(prog_id, "base_color"), 1, part.color.data());
+      glDrawElements(GL_TRIANGLES, sphere_gpu.num_indices, GL_UNSIGNED_INT, 0);
+    }
     glBindVertexArray(0);
 
     // A few warm-up frames so macOS has actually shown the window
