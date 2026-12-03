@@ -1,0 +1,258 @@
+// Wave: a toon-shaded creature built from spheres.
+//
+// Step 1: draw one A6 sphere with per-vertex normals through the A5 pipeline.
+//
+// Usage:
+//   ./wave                    open a window (drag to orbit, scroll to zoom)
+//   ./wave --snapshot out.ppm render one frame, save it with A1 write_ppm, quit
+//
+// Shaders hot-reload when you save them, like in the shader-pipeline assignment.
+
+#include "gl.h"
+#include <GLFW/glfw3.h>
+
+#include "create_shader_program_from_files.h"
+#include "last_modification_time.h"
+#include "print_opengl_info.h"
+#include "report_gl_error.h"
+#include "sphere_mesh.h"
+#include "write_ppm.h"
+
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#ifndef SHADER_DIR
+#  define SHADER_DIR "shaders"
+#endif
+
+// Window size in screen points (a Retina framebuffer is 2x this)
+int width = 960;
+int height = 540;
+bool mouse_down = false;
+
+Eigen::Affine3f view =
+  Eigen::Affine3f::Identity() * Eigen::Translation3f(0, 0, -4);
+Eigen::Matrix4f proj = Eigen::Matrix4f::Identity();
+
+// GPU copy of one mesh
+struct GpuMesh
+{
+  GLuint vao = 0, vbo_pos = 0, vbo_normal = 0, ebo = 0;
+  GLsizei num_indices = 0;
+};
+
+// Upload positions (location 0), normals (location 1) and triangles
+GpuMesh upload_mesh(
+  const Eigen::MatrixXd & V,
+  const Eigen::MatrixXi & F,
+  const Eigen::MatrixXd & N)
+{
+  // OpenGL wants tightly packed rows of floats
+  const Eigen::Matrix<float, Eigen::Dynamic, 3, Eigen::RowMajor> Vf = V.cast<float>();
+  const Eigen::Matrix<float, Eigen::Dynamic, 3, Eigen::RowMajor> Nf = N.cast<float>();
+  const Eigen::Matrix<GLuint, Eigen::Dynamic, 3, Eigen::RowMajor> Fu = F.cast<GLuint>();
+
+  GpuMesh m;
+  m.num_indices = Fu.size();
+  glGenVertexArrays(1, &m.vao);
+  glBindVertexArray(m.vao);
+
+  glGenBuffers(1, &m.vbo_pos);
+  glBindBuffer(GL_ARRAY_BUFFER, m.vbo_pos);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(float) * Vf.size(), Vf.data(), GL_STATIC_DRAW);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+  glEnableVertexAttribArray(0);
+
+  glGenBuffers(1, &m.vbo_normal);
+  glBindBuffer(GL_ARRAY_BUFFER, m.vbo_normal);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(float) * Nf.size(), Nf.data(), GL_STATIC_DRAW);
+  glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+  glEnableVertexAttribArray(1);
+
+  glGenBuffers(1, &m.ebo);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ebo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(GLuint) * Fu.size(), Fu.data(), GL_STATIC_DRAW);
+
+  glBindVertexArray(0);
+  return m;
+}
+
+// Perspective projection with a 35 degree vertical field of view
+void update_projection(int w, int h)
+{
+  const float near_val = 0.01f, far_val = 100.0f;
+  const float top = std::tan(35.0 / 360.0 * M_PI) * near_val;
+  const float right = top * float(w) / float(h);
+  proj.setZero();
+  proj(0,0) = near_val / right;
+  proj(1,1) = near_val / top;
+  proj(2,2) = -(far_val + near_val) / (far_val - near_val);
+  proj(2,3) = -(2.0f * far_val * near_val) / (far_val - near_val);
+  proj(3,2) = -1.0f;
+}
+
+// Read the framebuffer and save it with A1's write_ppm (rows flipped,
+// since OpenGL's first row is the bottom of the image)
+bool save_frame(const std::string & path, int fb_w, int fb_h)
+{
+  std::vector<unsigned char> bottom_up(3 * fb_w * fb_h), top_down(3 * fb_w * fb_h);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, fb_w, fb_h, GL_RGB, GL_UNSIGNED_BYTE, bottom_up.data());
+  for(int y = 0; y < fb_h; y++)
+  {
+    std::copy(
+      bottom_up.begin() + 3 * fb_w * (fb_h - 1 - y),
+      bottom_up.begin() + 3 * fb_w * (fb_h - y),
+      top_down.begin() + 3 * fb_w * y);
+  }
+  return write_ppm(path, top_down, fb_w, fb_h, 3);
+}
+
+int main(int argc, char * argv[])
+{
+  std::string snapshot_path;
+  for(int i = 1; i < argc; i++)
+  {
+    if(std::string(argv[i]) == "--snapshot" && i + 1 < argc)
+    {
+      snapshot_path = argv[++i];
+    }
+  }
+
+  if(!glfwInit())
+  {
+    std::cerr << "Could not initialize glfw" << std::endl;
+    return EXIT_FAILURE;
+  }
+  glfwSetErrorCallback([](int, const char * d){ std::cerr << d << std::endl; });
+  glfwWindowHint(GLFW_SAMPLES, 4);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+  glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+  GLFWwindow * window = glfwCreateWindow(width, height, "Wave", NULL, NULL);
+  if(!window)
+  {
+    glfwTerminate();
+    std::cerr << "Could not create glfw window" << std::endl;
+    return EXIT_FAILURE;
+  }
+  glfwMakeContextCurrent(window);
+  if(!gladLoadGLLoader((GLADloadproc) glfwGetProcAddress))
+  {
+    std::cerr << "Failed to load OpenGL" << std::endl;
+    return EXIT_FAILURE;
+  }
+  print_opengl_info(window);
+
+  // ---- Mesh: one A6 sphere with A6 per-vertex normals ----
+  Eigen::MatrixXd V, N;
+  Eigen::MatrixXi F;
+  sphere_mesh(48, 24, V, F, N);
+  std::cout << "sphere: " << V.rows() << " vertices, " << F.rows() << " triangles" << std::endl;
+  const GpuMesh sphere_gpu = upload_mesh(V, F, N);
+  igl::opengl::report_gl_error("upload_mesh");
+
+  // ---- Shaders (A5 blinn_phong + our creature shaders) ----
+  const std::string dir = SHADER_DIR;
+  const std::vector<std::string> vs_paths = {dir + "/version410.glsl", dir + "/creature.vs"};
+  const std::vector<std::string> fs_paths = {
+    dir + "/version410.glsl", dir + "/blinn_phong.glsl", dir + "/creature.fs"};
+  GLuint prog_id = 0;
+  double last_compile = 0;
+
+  // ---- Input: drag to orbit, scroll to zoom, Esc to quit ----
+  glfwSetKeyCallback(window, [](GLFWwindow * w, int key, int, int, int)
+  {
+    if(key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(w, true);
+  });
+  glfwSetMouseButtonCallback(window, [](GLFWwindow *, int, int action, int)
+  {
+    mouse_down = action == GLFW_PRESS;
+  });
+  glfwSetCursorPosCallback(window, [](GLFWwindow *, double x, double y)
+  {
+    static double last_x = x, last_y = y;
+    if(mouse_down)
+    {
+      const float factor = std::abs(view.matrix()(2,3));
+      view.rotate(Eigen::AngleAxisf((x - last_x) * factor / width, Eigen::Vector3f(0,1,0)));
+      view.rotate(Eigen::AngleAxisf((y - last_y) * factor / height,
+        view.matrix().topLeftCorner<3,3>().inverse() * Eigen::Vector3f(1,0,0)));
+    }
+    last_x = x; last_y = y;
+  });
+  glfwSetScrollCallback(window, [](GLFWwindow *, double, double dy)
+  {
+    view.matrix()(2,3) = std::min(std::max(view.matrix()(2,3) + (float)dy, -50.0f), -2.0f);
+  });
+
+  glEnable(GL_DEPTH_TEST);
+  glEnable(GL_CULL_FACE);
+
+  int frames_drawn = 0;
+  while(!glfwWindowShouldClose(window))
+  {
+    // Recompile whenever a shader file is saved
+    bool changed = false;
+    for(const auto & p : vs_paths) changed |= last_modification_time(p) > last_compile;
+    for(const auto & p : fs_paths) changed |= last_modification_time(p) > last_compile;
+    if(changed)
+    {
+      // remember the newest file time we compiled, so we only rebuild on a new save
+      last_compile = 0;
+      for(const auto & p : vs_paths) last_compile = std::max(last_compile, last_modification_time(p));
+      for(const auto & p : fs_paths) last_compile = std::max(last_compile, last_modification_time(p));
+      if(prog_id) glDeleteProgram(prog_id);
+      if(!create_shader_program_from_files(vs_paths, {}, {}, fs_paths, prog_id))
+      {
+        glDeleteProgram(prog_id);
+        prog_id = 0;
+      }
+    }
+
+    int fb_w, fb_h;
+    glfwGetFramebufferSize(window, &fb_w, &fb_h);
+    glViewport(0, 0, fb_w, fb_h);
+    update_projection(fb_w, fb_h);
+
+    glClearColor(0.93f, 0.94f, 0.97f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    glUseProgram(prog_id);
+    glUniformMatrix4fv(glGetUniformLocation(prog_id, "proj"), 1, GL_FALSE, proj.data());
+    glUniformMatrix4fv(glGetUniformLocation(prog_id, "view"), 1, GL_FALSE, view.matrix().data());
+
+    // One body: identity model matrix, a warm orange color
+    const Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+    glUniformMatrix4fv(glGetUniformLocation(prog_id, "model"), 1, GL_FALSE, model.data());
+    glUniform3f(glGetUniformLocation(prog_id, "base_color"), 0.95f, 0.55f, 0.25f);
+    glBindVertexArray(sphere_gpu.vao);
+    glDrawElements(GL_TRIANGLES, sphere_gpu.num_indices, GL_UNSIGNED_INT, 0);
+    glBindVertexArray(0);
+
+    // A few warm-up frames so macOS has actually shown the window
+    if(!snapshot_path.empty() && ++frames_drawn == 5)
+    {
+      glFinish();
+      if(save_frame(snapshot_path, fb_w, fb_h))
+        std::cout << "saved " << snapshot_path << " (" << fb_w << "x" << fb_h << ")" << std::endl;
+      else
+        std::cerr << "could not write " << snapshot_path << std::endl;
+      break;
+    }
+
+    glfwSwapBuffers(window);
+    glfwPollEvents();
+  }
+
+  glfwDestroyWindow(window);
+  glfwTerminate();
+  return EXIT_SUCCESS;
+}

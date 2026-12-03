@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.5)
+project(wave CXX C)
+set(ROOT "${CMAKE_CURRENT_LIST_DIR}")
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+if(NOT CMAKE_VERSION VERSION_LESS "3.11")
+  cmake_policy(SET CMP0072 NEW)
+endif()
+find_package(OpenGL REQUIRED)
+
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL " " FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL " " FORCE)
+set(GLFW_BUILD_DOCS OFF CACHE BOOL " " FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL " " FORCE)
+add_subdirectory(${ROOT}/glfw glfw)
+add_subdirectory(${ROOT}/glad glad)
+
+# Code reused from the assignments lives in src/ (A1 write_ppm, A6 meshes)
+file(GLOB SRC_FILES ${ROOT}/src/*.cpp)
+add_executable(wave main.cpp ${SRC_FILES})
+target_include_directories(wave PRIVATE ${ROOT}/include)
+target_include_directories(wave SYSTEM PRIVATE
+  ${OPENGL_INCLUDE_DIR} ${ROOT}/eigen ${ROOT}/glfw/include ${ROOT}/glad/include)
+target_compile_definitions(wave PRIVATE
+  SHADER_DIR="${ROOT}/shaders" GL_SILENCE_DEPRECATION)
+target_link_libraries(wave glfw ${OPENGL_gl_LIBRARY} glad)
