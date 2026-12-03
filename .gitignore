@@ -2,3 +2,4 @@ build/
 *.ppm
 build.log
 .DS_Store
+frames/
