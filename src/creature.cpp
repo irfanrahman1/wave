@@ -6,7 +6,7 @@ namespace
   // Creature proportions (the body is a unit sphere at the origin)
   const Eigen::Vector3d SHOULDER_R(0.80, 0.25, 0.0);  // just inside the body surface
   const double ARM_LENGTH = 0.75;
-  const double ARM_RADIUS = 0.17;
+  const double ARM_RADIUS = 0.22;
 
   const Eigen::Vector3f ORANGE(0.95f, 0.55f, 0.25f);
 
