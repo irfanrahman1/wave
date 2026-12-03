@@ -1,12 +1,12 @@
 // Wave: a toon-shaded creature built from spheres.
 //
-// Step 3: a body and one arm, each a stretched A6 sphere, posed with A7
-// forward kinematics and toon-shaded.
+// Step 5: a body and four limbs, each a stretched A6 sphere, posed over time
+// with A7 forward kinematics and toon-shaded. The right arm waves.
 //
 // Usage:
-//   ./wave                    open a window (drag to orbit, scroll to zoom)
+//   ./wave                    play the animation live (drag to orbit, scroll to zoom)
 //   ./wave --snapshot out.ppm render one frame, save it with A1 write_ppm, quit
-//   ./wave --arm-angle 40     raise the right arm by 40 degrees (default 40)
+//   ./wave --time 0.5 ...     pose the creature at t = 0.5 seconds (with --snapshot)
 //
 // Shaders hot-reload when you save them, like in the shader-pipeline assignment.
 
@@ -121,23 +121,20 @@ bool save_frame(const std::string & path, int fb_w, int fb_h)
 int main(int argc, char * argv[])
 {
   std::string snapshot_path;
-  double arm_angle = 40.0;
+  double fixed_time = -1.0;  // < 0 means "use the clock"
   for(int i = 1; i < argc; i++)
   {
     if(std::string(argv[i]) == "--snapshot" && i + 1 < argc)
     {
       snapshot_path = argv[++i];
-    }else if(std::string(argv[i]) == "--arm-angle" && i + 1 < argc)
+    }else if(std::string(argv[i]) == "--time" && i + 1 < argc)
     {
-      arm_angle = std::atof(argv[++i]);
+      fixed_time = std::atof(argv[++i]);
     }
   }
 
-  // ---- Skeleton (A7): rest pose, then one fixed joint rotation ----
-  // xzx are A7's Euler angles in degrees. The middle one rotates about the
-  // bone's z axis, which swings the arm up (+) or down (-) in the body's plane.
+  // ---- Skeleton (A7): rest pose; joint angles are set every frame ----
   Skeleton skeleton = make_creature_skeleton();
-  skeleton[RIGHT_ARM].xzx = Eigen::Vector3d(0, arm_angle, 0);
 
   if(!glfwInit())
   {
@@ -242,6 +239,11 @@ int main(int argc, char * argv[])
     glUseProgram(prog_id);
     glUniformMatrix4fv(glGetUniformLocation(prog_id, "proj"), 1, GL_FALSE, proj.data());
     glUniformMatrix4fv(glGetUniformLocation(prog_id, "view"), 1, GL_FALSE, view.matrix().data());
+
+    // Pose the skeleton for this moment: xzx Euler angles (degrees) per bone
+    const double t = fixed_time >= 0 ? fixed_time : glfwGetTime();
+    const std::vector<Eigen::Vector3d> pose = creature_pose(t);
+    for(int b = 0; b < NUM_BONES; b++) skeleton[b].xzx = pose[b];
 
     // Every part is the same sphere mesh with its own model matrix and color
     glBindVertexArray(sphere_gpu.vao);

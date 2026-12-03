@@ -31,6 +31,19 @@ enum CreatureBone
 // rest_T moves it to where it sits on the creature.
 Skeleton make_creature_skeleton();
 
+// Length of one wave cycle, in seconds. The pose at t and t + WAVE_PERIOD is
+// identical, so the animation loops seamlessly.
+const double WAVE_PERIOD = 2.0;
+
+// Joint angles for every bone at time t (seconds), as A7 xzx Euler angles in
+// degrees, indexed by CreatureBone. Copy them into skeleton[i].xzx.
+//
+// For now only the right arm moves: its middle angle follows
+//   angle(t) = mid - amp * cos(2*pi*t / WAVE_PERIOD)
+// which starts low at t = 0, is level at a quarter period, reaches the top at
+// half a period, and comes back down, smoothly, with no jump at the loop.
+std::vector<Eigen::Vector3d> creature_pose(double t);
+
 // Turn a (posed) skeleton into drawable parts.
 //
 // Each limb is the unit sphere stretched along the canonical bone (from x=0

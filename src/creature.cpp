@@ -10,10 +10,10 @@ namespace
   const Eigen::Vector3d SHOULDER_L(-0.80, 0.25, 0.0);
   const Eigen::Vector3d HIP_R( 0.40, -0.75, 0.0);
   const Eigen::Vector3d HIP_L(-0.40, -0.75, 0.0);
-  const double ARM_LENGTH = 0.75;
-  const double ARM_RADIUS = 0.22;
+  const double ARM_LENGTH = 0.90;  // ~half is inside the body
+  const double ARM_RADIUS = 0.16;
   const double LEG_LENGTH = 0.70;
-  const double LEG_RADIUS = 0.24;
+  const double LEG_RADIUS = 0.18;
 
   const Eigen::Vector3f ORANGE(0.95f, 0.55f, 0.25f);
 
@@ -68,6 +68,23 @@ Skeleton make_creature_skeleton()
   skeleton.emplace_back(BODY, -1, rest_at(HIP_R, point_down), LEG_LENGTH);       // RIGHT_LEG
   skeleton.emplace_back(BODY, -1, rest_at(HIP_L, point_down), LEG_LENGTH);       // LEFT_LEG
   return skeleton;
+}
+
+std::vector<Eigen::Vector3d> creature_pose(double t)
+{
+  // Everything starts at its rest pose
+  std::vector<Eigen::Vector3d> xzx(NUM_BONES, Eigen::Vector3d::Zero());
+
+  // Right arm waves between LOW and HIGH degrees (0 = straight out, 90 = up).
+  // Past ~95 deg the arm swings back over the body and disappears inside it,
+  // so the top of the wave stops just short of vertical.
+  const double LOW = 15.0, HIGH = 85.0;
+  const double mid = 0.5 * (LOW + HIGH);
+  const double amp = 0.5 * (HIGH - LOW);
+  const double phase = 2.0 * M_PI * t / WAVE_PERIOD;
+  xzx[RIGHT_ARM](1) = mid - amp * std::cos(phase);
+
+  return xzx;
 }
 
 Parts creature_parts(const Skeleton & skeleton)
