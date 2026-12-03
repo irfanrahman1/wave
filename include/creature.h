@@ -31,10 +31,6 @@ enum CreatureBone
 // rest_T moves it to where it sits on the creature.
 Skeleton make_creature_skeleton();
 
-// Length of one wave cycle, in seconds. The pose at t and t + WAVE_PERIOD is
-// identical, so the animation loops seamlessly.
-const double WAVE_PERIOD = 2.0;
-
 // Everything that changes over time: the skeleton's joint angles plus the
 // face, which isn't part of the skeleton.
 struct CreaturePose
@@ -47,16 +43,16 @@ struct CreaturePose
   // Where the eyes look, in [-1,1] x [-1,1]: (1,0) = to its left (screen
   // right), (0,1) = up. (0,0) = straight at the camera.
   Eigen::Vector2d look = Eigen::Vector2d::Zero();
+  // Whole-body motion: offset of the creature (e.g. a hop), and squash
+  // (1 = normal, <1 = squashed flat, >1 = stretched tall), about the feet
+  Eigen::Vector3d body_offset = Eigen::Vector3d::Zero();
+  double squash = 1.0;
 };
 
-// The creature's pose at time t (seconds).
-//
-// For now: the right arm's middle angle follows
-//   angle(t) = mid - amp * cos(2*pi*t / WAVE_PERIOD)
-// which starts low at t = 0, is halfway up at a quarter period, reaches the top at
-// half a period, and comes back down, smoothly, with no jump at the loop.
-// The eyes blink once per cycle.
+// The creature's pose at time t (seconds), defined by the keyframes in
+// src/animation.cpp. The animation loops every ANIMATION_LENGTH seconds.
 CreaturePose creature_pose(double t);
+extern const double ANIMATION_LENGTH;
 
 // Turn a posed skeleton and face into drawable parts.
 //

@@ -117,33 +117,26 @@ Skeleton make_creature_skeleton()
   return skeleton;
 }
 
-CreaturePose creature_pose(double t)
-{
-  // Everything starts at its rest pose
-  CreaturePose pose;
-  pose.xzx.assign(NUM_BONES, Eigen::Vector3d::Zero());
-
-  // Right arm waves between LOW and HIGH degrees (0 = straight out, 90 = up).
-  // Past ~95 deg the arm swings back over the body and disappears inside it,
-  // so the top of the wave stops just short of vertical.
-  const double LOW = 15.0, HIGH = 85.0;
-  const double mid = 0.5 * (LOW + HIGH);
-  const double amp = 0.5 * (HIGH - LOW);
-  const double phase = 2.0 * M_PI * t / WAVE_PERIOD;
-  pose.xzx[RIGHT_ARM](1) = mid - amp * std::cos(phase);
-
-  // One quick blink per cycle, centered at 1.8 s: shut for ~0.16 s in total
-  const double tc = std::fmod(t, WAVE_PERIOD);
-  pose.blink = std::max(0.0, 1.0 - std::abs(tc - 1.8) / 0.08);
-
-  return pose;
-}
-
 Parts creature_parts(const Skeleton & skeleton, const CreaturePose & pose)
 {
   // A7: pose transform of every bone, relative to its rest pose
   std::vector<Eigen::Affine3d, Eigen::aligned_allocator<Eigen::Affine3d> > T;
   forward_kinematics(skeleton, T);
+
+  // Whole-character motion on top of the skeleton: squash and stretch about
+  // the ground under the feet (so the feet stay planted), then the hop/bob
+  // offset. Volume is kept roughly constant: taller means thinner.
+  {
+    const double FOOT_Y = HIP_R.y() - LEG_LENGTH;
+    const double sy = std::max(pose.squash, 0.2);
+    const double sxz = 1.0 / std::sqrt(sy);
+    const Eigen::Affine3d W =
+      Eigen::Translation3d(pose.body_offset) *
+      Eigen::Translation3d(0, FOOT_Y, 0) *
+      Eigen::Scaling(sxz, sy, sxz) *
+      Eigen::Translation3d(0, -FOOT_Y, 0);
+    for(auto & Ti : T) Ti = W * Ti;
+  }
 
   Parts parts;
   // Body: unit sphere, moves with the root bone
