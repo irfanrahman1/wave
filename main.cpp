@@ -242,12 +242,12 @@ int main(int argc, char * argv[])
 
     // Pose the skeleton for this moment: xzx Euler angles (degrees) per bone
     const double t = fixed_time >= 0 ? fixed_time : glfwGetTime();
-    const std::vector<Eigen::Vector3d> pose = creature_pose(t);
-    for(int b = 0; b < NUM_BONES; b++) skeleton[b].xzx = pose[b];
+    const CreaturePose pose = creature_pose(t);
+    for(int b = 0; b < NUM_BONES; b++) skeleton[b].xzx = pose.xzx[b];
 
     // Every part is the same sphere mesh with its own model matrix and color
     glBindVertexArray(sphere_gpu.vao);
-    for(const Part & part : creature_parts(skeleton))
+    for(const Part & part : creature_parts(skeleton, pose))
     {
       glUniformMatrix4fv(glGetUniformLocation(prog_id, "model"), 1, GL_FALSE, part.model.data());
       glUniform3fv(glGetUniformLocation(prog_id, "base_color"), 1, part.color.data());

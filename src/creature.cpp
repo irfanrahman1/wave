@@ -1,5 +1,6 @@
 #include "creature.h"
 #include "forward_kinematics.h"
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -45,6 +46,52 @@ namespace
       default: return 0.0;
     }
   }
+
+  // ---- Face ----
+  const double EYE_X = 0.30;   // half the distance between the eyes
+  const double EYE_Y = 0.22;   // height of the eyes on the body
+  const Eigen::Vector3d EYE_RADII(0.11, 0.16, 0.07);  // width, height, depth
+  const Eigen::Vector3f EYE_COLOR(0.12f, 0.07f, 0.06f);
+  const Eigen::Vector3f GLINT_COLOR(1.0f, 1.0f, 1.0f);
+
+  // An eye on the `side` (+1 = creature's right / screen right) of the body,
+  // in body coordinates. `look` slides the eye across the surface, `blink`
+  // squashes it shut. Returns the eye and its glint.
+  Parts eye_parts(double side, double blink, const Eigen::Vector2d & look)
+  {
+    // Point on the unit sphere where the eye sits
+    const double x = side * EYE_X + 0.12 * look(0);
+    const double y = EYE_Y + 0.10 * look(1);
+    const Eigen::Vector3d n(x, y, std::sqrt(std::max(0.0, 1.0 - x * x - y * y)));
+
+    // Frame with z along the surface normal, so the eye lies flat on the body
+    Eigen::Matrix3d R;
+    R.col(2) = n;
+    R.col(0) = Eigen::Vector3d::UnitY().cross(n).normalized();
+    R.col(1) = n.cross(R.col(0));
+    Eigen::Affine3d frame = Eigen::Affine3d::Identity();
+    frame.linear() = R;
+    frame.translation() = 0.97 * n;  // slightly sunk in, so no gap at the edge
+
+    const double open = 1.0 - 0.92 * std::min(std::max(blink, 0.0), 1.0);
+    Parts out;
+    {
+      Part p;
+      p.model = (frame * Eigen::Scaling(EYE_RADII(0), EYE_RADII(1) * open, EYE_RADII(2)))
+        .matrix().cast<float>();
+      p.color = EYE_COLOR;
+      out.push_back(p);
+    }
+    if(open > 0.5)  // the glint disappears while the eye is shut
+    {
+      Part p;
+      p.model = (frame * Eigen::Translation3d(-0.035, 0.06 * open, 0.05) *
+        Eigen::Scaling(0.035)).matrix().cast<float>();
+      p.color = GLINT_COLOR;
+      out.push_back(p);
+    }
+    return out;
+  }
 }
 
 Skeleton make_creature_skeleton()
@@ -70,10 +117,11 @@ Skeleton make_creature_skeleton()
   return skeleton;
 }
 
-std::vector<Eigen::Vector3d> creature_pose(double t)
+CreaturePose creature_pose(double t)
 {
   // Everything starts at its rest pose
-  std::vector<Eigen::Vector3d> xzx(NUM_BONES, Eigen::Vector3d::Zero());
+  CreaturePose pose;
+  pose.xzx.assign(NUM_BONES, Eigen::Vector3d::Zero());
 
   // Right arm waves between LOW and HIGH degrees (0 = straight out, 90 = up).
   // Past ~95 deg the arm swings back over the body and disappears inside it,
@@ -82,12 +130,16 @@ std::vector<Eigen::Vector3d> creature_pose(double t)
   const double mid = 0.5 * (LOW + HIGH);
   const double amp = 0.5 * (HIGH - LOW);
   const double phase = 2.0 * M_PI * t / WAVE_PERIOD;
-  xzx[RIGHT_ARM](1) = mid - amp * std::cos(phase);
+  pose.xzx[RIGHT_ARM](1) = mid - amp * std::cos(phase);
 
-  return xzx;
+  // One quick blink per cycle, centered at 1.8 s: shut for ~0.16 s in total
+  const double tc = std::fmod(t, WAVE_PERIOD);
+  pose.blink = std::max(0.0, 1.0 - std::abs(tc - 1.8) / 0.08);
+
+  return pose;
 }
 
-Parts creature_parts(const Skeleton & skeleton)
+Parts creature_parts(const Skeleton & skeleton, const CreaturePose & pose)
 {
   // A7: pose transform of every bone, relative to its rest pose
   std::vector<Eigen::Affine3d, Eigen::aligned_allocator<Eigen::Affine3d> > T;
@@ -110,6 +162,16 @@ Parts creature_parts(const Skeleton & skeleton)
       .matrix().cast<float>();
     p.color = ORANGE;
     parts.push_back(p);
+  }
+  // Eyes: dark ovals on the front of the body, each with a white glint
+  for(const double side : {+1.0, -1.0})
+  {
+    for(const Part & p : eye_parts(side, pose.blink, pose.look))
+    {
+      Part q = p;
+      q.model = T[BODY].matrix().cast<float>() * p.model;  // ride on the body
+      parts.push_back(q);
+    }
   }
   return parts;
 }

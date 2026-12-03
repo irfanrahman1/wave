@@ -23,8 +23,9 @@ float hard_step(float edge, float x)
 
 void main()
 {
-  // key light from the upper left, slightly in front, fixed in the world
-  vec3 light_world = normalize(vec3(-1.0, 1.5, 1.0));
+  // key light from high up on the left, fixed in the world. High enough that
+  // the highlight lands on the forehead, above the eyes rather than on them.
+  vec3 light_world = normalize(vec3(-1.0, 2.4, 1.0));
   vec3 l = normalize(mat3(view) * light_world);
   vec3 n = normalize(normal_fs_in);
   vec3 v = normalize(-view_pos_fs_in);
@@ -44,7 +45,8 @@ void main()
 
   // ---- specular: one flat highlight where n is close to the half vector ----
   vec3 h = normalize(v + l);
-  float spec = hard_step(0.97, max(dot(n, h), 0.0));
+  // (0.99 keeps the spot small, so it doesn't compete with the eyes)
+  float spec = hard_step(0.99, max(dot(n, h), 0.0));
 
   color = base_color * band;
   color = mix(color, vec3(1.0, 0.96, 0.9), 0.7 * spec);

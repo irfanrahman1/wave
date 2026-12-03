@@ -35,23 +35,38 @@ Skeleton make_creature_skeleton();
 // identical, so the animation loops seamlessly.
 const double WAVE_PERIOD = 2.0;
 
-// Joint angles for every bone at time t (seconds), as A7 xzx Euler angles in
-// degrees, indexed by CreatureBone. Copy them into skeleton[i].xzx.
-//
-// For now only the right arm moves: its middle angle follows
-//   angle(t) = mid - amp * cos(2*pi*t / WAVE_PERIOD)
-// which starts low at t = 0, is level at a quarter period, reaches the top at
-// half a period, and comes back down, smoothly, with no jump at the loop.
-std::vector<Eigen::Vector3d> creature_pose(double t);
+// Everything that changes over time: the skeleton's joint angles plus the
+// face, which isn't part of the skeleton.
+struct CreaturePose
+{
+  // A7 xzx Euler angles in degrees, indexed by CreatureBone.
+  // Copy them into skeleton[i].xzx.
+  std::vector<Eigen::Vector3d> xzx;
+  // 0 = eyes open, 1 = eyes shut
+  double blink = 0.0;
+  // Where the eyes look, in [-1,1] x [-1,1]: (1,0) = to its left (screen
+  // right), (0,1) = up. (0,0) = straight at the camera.
+  Eigen::Vector2d look = Eigen::Vector2d::Zero();
+};
 
-// Turn a (posed) skeleton into drawable parts.
+// The creature's pose at time t (seconds).
+//
+// For now: the right arm's middle angle follows
+//   angle(t) = mid - amp * cos(2*pi*t / WAVE_PERIOD)
+// which starts low at t = 0, is halfway up at a quarter period, reaches the top at
+// half a period, and comes back down, smoothly, with no jump at the loop.
+// The eyes blink once per cycle.
+CreaturePose creature_pose(double t);
+
+// Turn a posed skeleton and face into drawable parts.
 //
 // Each limb is the unit sphere stretched along the canonical bone (from x=0
 // to x=length), then placed by the bone's rest transform and its pose:
 //
 //   model = T[i] * rest_T[i] * shape
 //
-// where T comes from A7's forward_kinematics().
-Parts creature_parts(const Skeleton & skeleton);
+// where T comes from A7's forward_kinematics(). The eyes sit on the front of
+// the body and move with the BODY bone.
+Parts creature_parts(const Skeleton & skeleton, const CreaturePose & pose);
 
 #endif
